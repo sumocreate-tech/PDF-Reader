@@ -312,26 +312,18 @@
     transition: opacity 0.2s, transform 0.2s;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
   }
-  #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: none; }
+  #toast.show button { pointer-events: auto; }
   #toast button {
     background: var(--accent); border: 0; border-radius: 8px;
     padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--on-accent); cursor: pointer;
     white-space: nowrap;
   }
-  /* 縦スクロールモード */
-  #scroll-view {
-    display: none; position: absolute; inset: 0; overflow: auto; background: #000;
-    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-x pan-y;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  }
-  #scroll-list {
-    position: relative; display: flex; flex-direction: column; gap: 2px;
-    width: calc(min(100%, 1000px) * var(--zoom, 1)); margin: 0 auto;
-  }
-  .spage { flex: none; width: 100%; background: #111; overflow: hidden; }
-  .spage > canvas, .spage > img { display: block; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; }
-  .scroll-mode #scroll-view { display: block; }
-  .scroll-mode #media-container, .scroll-mode .tap-zone, .scroll-mode #spread-btn, .scroll-mode #dir-btn { display: none; }
+  /* 縦めくり: タップ領域を上・中・下に */
+  .vertical-mode #spread-btn, .vertical-mode #dir-btn { display: none; }
+  .vertical-mode #tap-left { left: 0; top: 0; width: 100%; height: 32%; }
+  .vertical-mode #tap-center { left: 0; top: 32%; width: 100%; height: 36%; }
+  .vertical-mode #tap-right { left: 0; right: auto; top: auto; bottom: 0; width: 100%; height: 32%; }
 
   /* 縦向き・狭い画面 */
   body.portrait #spread-btn { display: none; }
@@ -378,8 +370,8 @@
           <li>フォルダを選ぶと、サブフォルダも含めて 1, 2, 10 の自然順で並べて開きます。</li>
           <li>フォルダ選択が使えない端末（iOS 18.3 以前など）では、「ファイルを選ぶ」でフォルダ内を全選択するか、ドラッグ＆ドロップを使ってください。</li>
           <li>日本語のPDFを初めて開くときだけ、文字データ（cMap）を取得するためネット接続が必要です。一度開けば以降はオフラインでも表示できます。</li>
+          <li>縦めくり: メニューの「縦めくり」で、上下のスワイプ（上へスワイプで次、下へスワイプで前）や画面の上・下タップで1ページずつ送れます。</li>
           <li>操作: 左右タップでページ送り、中央タップでメニュー、左右スワイプも使えます。</li>
-          <li>縦スクロール: メニューの「縦スクロール」で、ページを縦につなげて指でスクロールして読めます（ウェブ漫画やPDFを流し読みしたいときに便利）。拡大は2本指のピンチで、ページの幅が変わります。</li>
           <li>拡大: 2本指でピンチ、拡大中は1本指で移動できます（ページを送ると元に戻ります）。メニューの「拡大ロック」で拡大を無効にできます。</li>
           <li>履歴: 最近開いたPDFを5件まで端末内に保存し、前回のページから続きを開けます（150MBを超えるPDFは保存しません）。</li>
           <li>オフライン: 初回だけネットに繋いで開けば、以降は機内モードでも起動できます。ファイルはどこにも送信されません。</li>
@@ -408,8 +400,6 @@
       </div>
     </div>
 
-    <div id="scroll-view"><div id="scroll-list"></div></div>
-
     <div id="tap-left" class="tap-zone"></div>
     <div id="tap-center" class="tap-zone"></div>
     <div id="tap-right" class="tap-zone"></div>
@@ -425,7 +415,7 @@
         <div id="file-sub"></div>
       </div>
       <div class="toggles">
-        <button class="pill" id="scroll-btn" aria-pressed="false">縦スクロール</button>
+        <button class="pill" id="vertical-btn" aria-pressed="false">縦めくり</button>
         <button class="pill" id="zoom-btn" aria-pressed="false">拡大ロック</button>
         <button class="pill" id="spread-btn" aria-pressed="false">見開き</button>
         <button class="pill" id="dir-btn">右綴じ</button>
@@ -465,7 +455,7 @@ function loadSettings() {
   try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (e) { return {}; }
 }
 function saveSettings() {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ isSpread, isRtl, zoomLocked, scrollMode })); } catch (e) {}
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ isSpread, isRtl, zoomLocked, isVertical })); } catch (e) {}
 }
 
 /* =========================================================
@@ -579,10 +569,10 @@ const saved = loadSettings();
 let isSpread = !!saved.isSpread;
 let isRtl = saved.isRtl !== false; // 既定は右綴じ
 let zoomLocked = !!saved.zoomLocked; // 拡大ロック
-let scrollMode = !!saved.scrollMode; // 縦スクロール
+let isVertical = !!saved.isVertical; // 縦めくり（上下スワイプで1ページずつ）
 // 縦向き（スマホなど）では見開きにしない。横向きに回すと、設定どおり見開きに戻る
 const isLandscape = () => window.innerWidth > window.innerHeight;
-const spreadOn = () => isSpread && isLandscape();
+const spreadOn = () => isSpread && !isVertical && isLandscape();
 function updateOrientation() { document.body.classList.toggle('portrait', !isLandscape()); }
 updateOrientation();
 
@@ -737,10 +727,8 @@ async function openEntries(list, startPage = 0) {
       try {
         const buf = await file.arrayBuffer();
         const doc = await pdfjsLib.getDocument(pdfOptions(buf)).promise;
-        const v1 = (await doc.getPage(1)).getViewport({ scale: 1 });
-        const ar = v1.height / v1.width; // 縦スクロールの場所取り用
         for (let p = 1; p <= doc.numPages; p++) {
-          newPages.push({ type: 'pdf', file, name: file.name, dir, pageNum: p, ar });
+          newPages.push({ type: 'pdf', file, name: file.name, dir, pageNum: p });
         }
         opened.set(file, doc);
         if (opened.size > 3) { const k = opened.keys().next().value; try { opened.get(k).destroy(); } catch (e) {} opened.delete(k); }
@@ -785,7 +773,6 @@ async function openEntries(list, startPage = 0) {
 function resetViewerState() {
   renderToken++;
   cancelRenders();
-  teardownScroll();
   pageCache.clear();
   cachedDocs.forEach((p) => p.then((doc) => doc.destroy()).catch(() => {}));
   cachedDocs.clear();
@@ -940,7 +927,6 @@ async function renderSlot(n, item, half, token) {
 
 async function renderCurrentView() {
   if (!pagesList.length) return;
-  if (scrollMode) { if (scrollBuiltFor !== pagesList) buildScroll(); else refreshScroll(); return; }
   const token = ++renderToken;
   cancelRenders();
   resetZoom();
@@ -994,15 +980,15 @@ function goPrev() {
 
 // ピンチ/ドラッグの直後に出る「ゴーストタップ」でページが送られないようにする
 const tapGuard = (fn) => () => { if (performance.now() - lastGestureAt > 350) fn(); };
-$('tap-left').onclick = tapGuard(() => (isRtl ? goNext() : goPrev()));
-$('tap-right').onclick = tapGuard(() => (isRtl ? goPrev() : goNext()));
+$('tap-left').onclick = tapGuard(() => (isVertical ? goPrev() : isRtl ? goNext() : goPrev()));
+$('tap-right').onclick = tapGuard(() => (isVertical ? goNext() : isRtl ? goPrev() : goNext()));
 $('tap-center').onclick = tapGuard(() => viewerScreen.classList.toggle('ui-hidden'));
 
 window.addEventListener('keydown', (e) => {
   if (!viewerScreen.classList.contains('active')) return;
-  if (scrollMode) {
-    if (e.key === 'ArrowDown' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); scrollView.scrollBy(0, scrollView.clientHeight * 0.9); }
-    else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); scrollView.scrollBy(0, -scrollView.clientHeight * 0.9); }
+  if (isVertical) {
+    if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); goPrev(); }
+    else if (e.key === 'ArrowDown' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); goNext(); }
     return;
   }
   if (e.key === 'ArrowLeft') (isRtl ? goNext : goPrev)();
@@ -1017,6 +1003,7 @@ const Z = { s: 1, x: 0, y: 0 };
 let lastGestureAt = 0;
 let tState = null;
 let sharpenTimer;
+let wheelAt = 0;
 function applyZoom() { container.style.transform = Z.s === 1 ? '' : `translate(${Z.x}px, ${Z.y}px) scale(${Z.s})`; }
 function clampZoom() {
   const W = viewerScreen.clientWidth, H = viewerScreen.clientHeight;
@@ -1040,9 +1027,10 @@ function startOne(t) {
 }
 
 viewerScreen.addEventListener('touchstart', (e) => {
-  if (scrollMode || e.target === slider || (e.target.closest && e.target.closest('.ui-bar'))) { tState = null; return; }
+  if (e.target === slider || (e.target.closest && e.target.closest('.ui-bar'))) { tState = null; return; }
   if (e.touches.length === 2 && !zoomLocked) {
     const [a, b] = e.touches, c = mid(a, b);
+    container.style.willChange = 'transform';
     tState = { mode: 'pinch', d0: dist(a, b), s0: Z.s, cx0: c.x, cy0: c.y, x0: Z.x, y0: Z.y };
   } else if (e.touches.length === 1) {
     startOne(e.touches[0]);
@@ -1078,6 +1066,7 @@ viewerScreen.addEventListener('touchend', (e) => {
   const st = tState;
   if (st.mode === 'pinch') {
     lastGestureAt = performance.now();
+    container.style.willChange = '';
     if (Z.s < 1.05) resetZoom(); else scheduleSharpen();
     if (e.touches.length === 1) startOne(e.touches[0]); else tState = null;
     return;
@@ -1088,6 +1077,11 @@ viewerScreen.addEventListener('touchend', (e) => {
   // スワイプ（右綴じ: 右へスワイプで次、左綴じ: 左へスワイプで次）
   const t = e.changedTouches[0];
   const dx = t.clientX - st.sx, dy = t.clientY - st.sy;
+  if (isVertical) { // 上へスワイプ = 次、下へスワイプ = 前
+    if (Math.abs(dy) < 50 || Math.abs(dy) < Math.abs(dx) * 1.5) return;
+    dy < 0 ? goNext() : goPrev();
+    return;
+  }
   if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
   const toNext = isRtl ? dx > 0 : dx < 0;
   toNext ? goNext() : goPrev();
@@ -1096,7 +1090,7 @@ viewerScreen.addEventListener('touchcancel', () => { tState = null; }, { passive
 
 // PCのトラックパッド/マウス: Ctrl+ホイールで拡大、拡大中はホイールで移動
 viewerScreen.addEventListener('wheel', (e) => {
-  if (zoomLocked || scrollMode || !viewerScreen.classList.contains('active')) return;
+  if (zoomLocked || !viewerScreen.classList.contains('active')) return;
   if (e.ctrlKey) {
     e.preventDefault();
     zoomAt(e.clientX, e.clientY, Z.s * Math.exp(-e.deltaY * 0.01));
@@ -1105,6 +1099,10 @@ viewerScreen.addEventListener('wheel', (e) => {
     e.preventDefault();
     Z.x -= e.deltaX; Z.y -= e.deltaY;
     clampZoom(); applyZoom();
+  } else if (isVertical && Math.abs(e.deltaY) > 4) {
+    e.preventDefault();
+    const now = performance.now();
+    if (now - wheelAt > 350) { wheelAt = now; e.deltaY > 0 ? goNext() : goPrev(); }
   }
 }, { passive: false });
 
@@ -1126,11 +1124,11 @@ function updateModeUI() {
   $('zoom-btn').setAttribute('aria-pressed', String(zoomLocked));
   container.classList.remove('rtl', 'ltr');
   container.classList.add(isRtl ? 'rtl' : 'ltr');
-  slider.classList.toggle('rtl', isRtl && !scrollMode);
-  $('edge-progress').style.transformOrigin = (isRtl && !scrollMode) ? 'right center' : 'left center';
-  $('scroll-btn').classList.toggle('active', scrollMode);
-  $('scroll-btn').setAttribute('aria-pressed', String(scrollMode));
-  viewerScreen.classList.toggle('scroll-mode', scrollMode);
+  slider.classList.toggle('rtl', isRtl && !isVertical);
+  $('edge-progress').style.transformOrigin = (isRtl && !isVertical) ? 'right center' : 'left center';
+  $('vertical-btn').classList.toggle('active', isVertical);
+  $('vertical-btn').setAttribute('aria-pressed', String(isVertical));
+  viewerScreen.classList.toggle('vertical-mode', isVertical);
   $('hint-left').innerHTML = isRtl ? '次へ<small>左タップ</small>' : '前へ<small>左タップ</small>';
   $('hint-right').innerHTML = isRtl ? '前へ<small>右タップ</small>' : '次へ<small>右タップ</small>';
 }
@@ -1141,12 +1139,18 @@ $('spread-btn').onclick = () => {
   updateModeUI();
   renderCurrentView();
 };
-$('scroll-btn').onclick = () => setScrollMode(!scrollMode);
+$('vertical-btn').onclick = () => {
+  isVertical = !isVertical;
+  saveSettings();
+  updateModeUI();
+  renderCurrentView();
+  showToast(isVertical ? '縦めくり: 上へスワイプで次のページ' : '横めくりに戻しました', null, null, 2000);
+};
 $('zoom-btn').onclick = () => {
   zoomLocked = !zoomLocked;
   saveSettings();
   updateModeUI();
-  if (zoomLocked) { resetZoom(); if (scrollMode && scrollItems.length) { setScrollZoom(1, 0, 0); refreshScroll(); } }
+  if (zoomLocked) resetZoom();
   showToast(zoomLocked ? '拡大をロックしました' : '拡大できます（2本指でピンチ）', null, null, 1800);
 };
 $('dir-btn').onclick = () => {
@@ -1158,14 +1162,13 @@ $('dir-btn').onclick = () => {
 let sliderTimer;
 slider.oninput = (e) => {
   currentIndex = parseInt(e.target.value, 10);
-  if (scrollMode) { setScrollInfo(currentIndex); scrollToPage(currentIndex); return; }
   $('page-info').textContent = `${currentIndex + 1} / ${pagesList.length}`;
   clearTimeout(sliderTimer);
   sliderTimer = setTimeout(renderCurrentView, 120);
 };
 
 function showHintOnce() {
-  if (scrollMode) return;
+  if (isVertical) return;
   let seen = false;
   try { seen = localStorage.getItem('reader-hint-v1') === '1'; } catch (e) {}
   if (seen) return;
@@ -1273,266 +1276,6 @@ $('history-clear').onclick = async () => {
 };
 
 
-/* =========================================================
- * 10. 縦スクロールモード
- *     ページを縦に並べ、画面の近くにあるページだけ描画する（古い端末でも軽くする）
- * ======================================================= */
-const scrollView = $('scroll-view');
-const scrollList = $('scroll-list');
-let scrollItems = [];
-let scrollIO = null;
-let scrollBuiltFor = null;   // どの pagesList で作ったか
-let scrollZoom = 1;
-let scrollTick = 0;
-let ignoreScrollUntil = 0;
-let refreshTimer;
-let pumping = false;
-
-function setScrollMode(on) {
-  const idx = currentIndex;
-  scrollMode = on;
-  saveSettings();
-  updateModeUI();
-  if (on) {
-    resetZoom();
-    buildScroll(idx);
-  } else {
-    teardownScroll();
-    currentIndex = Math.max(0, Math.min(idx, pagesList.length - 1));
-    renderCurrentView();
-  }
-}
-
-function buildScroll(startIdx = currentIndex) {
-  teardownScroll();
-  scrollBuiltFor = pagesList;
-  const frag = document.createDocumentFragment();
-  scrollItems = pagesList.map((item, i) => {
-    const el = document.createElement('div');
-    el.className = 'spage';
-    el.style.aspectRatio = '1 / ' + (item.ar || 1.4);
-    const sp = { el, item, i, want: false, state: 'empty', renderedW: 0, url: null, failed: false, gen: 0 };
-    el.__sp = sp;
-    frag.appendChild(el);
-    return sp;
-  });
-  scrollList.appendChild(frag);
-  scrollIO = new IntersectionObserver(onScrollIntersect, { root: scrollView, rootMargin: '150% 0px' });
-  scrollItems.forEach((sp) => scrollIO.observe(sp.el));
-  currentIndex = Math.max(0, Math.min(startIdx, pagesList.length - 1));
-  setScrollInfo(currentIndex);
-  scrollToPage(currentIndex);
-}
-
-function teardownScroll() {
-  if (scrollIO) { scrollIO.disconnect(); scrollIO = null; }
-  scrollItems.forEach(releaseScrollPage);
-  scrollItems = [];
-  scrollBuiltFor = null;
-  scrollList.textContent = '';
-  scrollZoom = 1;
-  scrollList.style.removeProperty('--zoom');
-  clearTimeout(refreshTimer);
-}
-
-function onScrollIntersect(entries) {
-  for (const en of entries) {
-    const sp = en.target.__sp;
-    if (!sp) continue;
-    if (en.isIntersecting) sp.want = true;
-    else { sp.want = false; releaseScrollPage(sp); }
-  }
-  pump();
-}
-
-function releaseScrollPage(sp) {
-  sp.gen++;
-  const c = sp.el.firstChild;
-  if (c && c.tagName === 'CANVAS') { c.width = 0; c.height = 0; } // メモリを早く返す
-  if (c) sp.el.textContent = '';
-  if (sp.url) { URL.revokeObjectURL(sp.url); sp.url = null; }
-  sp.state = 'empty';
-  sp.renderedW = 0;
-}
-
-function needsRender(sp) {
-  if (!sp.want || sp.failed) return false;
-  if (sp.state !== 'ready') return true;
-  return sp.item.type === 'pdf' && Math.abs(sp.renderedW - sp.el.clientWidth) > 6; // 拡大で幅が変わったPDFは描き直す
-}
-
-// 描画は1ページずつ、いま見ている位置に近いものから
-async function pump() {
-  if (pumping) return;
-  pumping = true;
-  try {
-    for (let guard = 0; guard < 2000; guard++) {
-      let pick = null;
-      for (const sp of scrollItems) {
-        if (needsRender(sp) && (!pick || Math.abs(sp.i - currentIndex) < Math.abs(pick.i - currentIndex))) pick = sp;
-      }
-      if (!pick) break;
-      await renderScrollPage(pick);
-    }
-  } finally { pumping = false; }
-}
-
-function swapScrollContent(sp, node, url) {
-  const old = sp.el.firstChild;
-  if (old && old.tagName === 'CANVAS') { old.width = 0; old.height = 0; }
-  if (sp.url) URL.revokeObjectURL(sp.url);
-  sp.el.textContent = '';
-  sp.el.appendChild(node);
-  sp.url = url || null;
-}
-
-// 実際の縦横比が分かったら場所取りを直す（見ている位置より上のページなら、ずれた分だけスクロールを補正）
-function setAspect(sp, w, h) {
-  const target = w / h;
-  const cur = sp.el.clientWidth / sp.el.clientHeight;
-  if (!isFinite(cur) || Math.abs(cur - target) / target < 0.01) return;
-  const above = sp.el.getBoundingClientRect().bottom <= scrollView.getBoundingClientRect().top + 1;
-  const before = sp.el.offsetHeight;
-  sp.el.style.aspectRatio = w + ' / ' + h;
-  sp.item.ar = h / w;
-  if (above) scrollView.scrollTop += sp.el.offsetHeight - before;
-}
-
-async function renderScrollPage(sp) {
-  const gen = ++sp.gen;
-  const stale = () => !sp.want || gen !== sp.gen || scrollBuiltFor !== pagesList;
-  const cssW = sp.el.clientWidth;
-  try {
-    if (sp.item.type === 'pdf') {
-      const doc = await getPdfDoc(sp.item.file);
-      const page = await doc.getPage(sp.item.pageNum);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const base = page.getViewport({ scale: 1 });
-      let scale = (cssW * dpr) / base.width;
-      const area = base.width * base.height * scale * scale;
-      if (area > MAX_CANVAS_PIXELS) scale *= Math.sqrt(MAX_CANVAS_PIXELS / area);
-      const viewport = page.getViewport({ scale });
-      const c = document.createElement('canvas');
-      c.width = Math.floor(viewport.width);
-      c.height = Math.floor(viewport.height);
-      const task = page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport });
-      activeTasks.add(task);
-      try { await task.promise; }
-      catch (e) { if (e && e.name === 'RenderingCancelledException') { sp.failed = true; return; } throw e; }
-      finally { activeTasks.delete(task); }
-      if (stale()) { c.width = 0; c.height = 0; return; }
-      swapScrollContent(sp, c);
-      setAspect(sp, base.width, base.height);
-    } else {
-      const url = URL.createObjectURL(sp.item.file);
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      try { await img.decode(); } catch (e) {}
-      if (stale()) { URL.revokeObjectURL(url); return; }
-      swapScrollContent(sp, img, url);
-      if (img.naturalWidth) setAspect(sp, img.naturalWidth, img.naturalHeight);
-    }
-    sp.state = 'ready';
-    sp.renderedW = cssW;
-  } catch (err) {
-    console.error(err);
-    sp.failed = true;
-  }
-}
-
-function refreshScroll() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(pump, 200);
-}
-
-let userScrollAt = 0;
-['touchstart', 'wheel'].forEach((ev) => scrollView.addEventListener(ev, () => { userScrollAt = performance.now(); }, { passive: true }));
-function alignToPage(i) {
-  const sp = scrollItems[i];
-  if (!sp) return;
-  ignoreScrollUntil = performance.now() + 300;
-  scrollView.scrollTop += sp.el.getBoundingClientRect().top - scrollView.getBoundingClientRect().top;
-}
-function scrollToPage(i) {
-  const t0 = performance.now();
-  alignToPage(i);
-  // 画像は実際の大きさが分かるまで高さが違うので、読み込み後に合わせ直す
-  [500, 1200].forEach((ms) => setTimeout(() => {
-    if (scrollMode && userScrollAt < t0 && scrollItems[i]) alignToPage(i);
-  }, ms));
-}
-
-function setScrollInfo(idx) {
-  const item = pagesList[idx];
-  if (!item) return;
-  $('file-title').textContent = item.name;
-  const sub = [];
-  if (item.dir) sub.push(item.dir);
-  if (item.type === 'pdf') sub.push('PDF p.' + item.pageNum);
-  $('file-sub').textContent = sub.join(' ・ ');
-  $('page-info').textContent = `${idx + 1} / ${pagesList.length}`;
-  slider.value = idx;
-  $('edge-progress').style.transform = `scaleX(${pagesList.length > 1 ? idx / (pagesList.length - 1) : 1})`;
-}
-
-// スクロール位置から「いま見ているページ」を求める（画面の上から2割あたりにあるページ）
-function updateScrollInfo() {
-  if (!scrollItems.length || performance.now() < ignoreScrollUntil) return;
-  const y = scrollView.getBoundingClientRect().top + scrollView.clientHeight * 0.2 - scrollList.getBoundingClientRect().top;
-  let lo = 0, hi = scrollItems.length - 1;
-  while (lo < hi) {
-    const m = (lo + hi + 1) >> 1;
-    if (scrollItems[m].el.offsetTop <= y) lo = m; else hi = m - 1;
-  }
-  if (lo !== currentIndex) {
-    currentIndex = lo;
-    setScrollInfo(lo);
-    scheduleHistory();
-    pump();
-  }
-}
-scrollView.addEventListener('scroll', () => {
-  if (scrollTick) return;
-  scrollTick = requestAnimationFrame(() => { scrollTick = 0; updateScrollInfo(); });
-}, { passive: true });
-scrollView.addEventListener('click', tapGuard(() => viewerScreen.classList.toggle('ui-hidden')));
-
-// 拡大 = ページの幅を広げる（ピンチ中は表示を引き伸ばし、離したら鮮明に描き直す）
-function setScrollZoom(z, cx, cy) {
-  z = Math.min(4, Math.max(1, z));
-  if (Math.abs(z - scrollZoom) < 0.001) return;
-  const ratio = z / scrollZoom;
-  const x = scrollView.scrollLeft + cx, y = scrollView.scrollTop + cy;
-  scrollZoom = z;
-  scrollList.style.setProperty('--zoom', z);
-  scrollView.scrollLeft = x * ratio - cx;
-  scrollView.scrollTop = y * ratio - cy;
-}
-let sz = null;
-scrollView.addEventListener('touchstart', (e) => {
-  if (e.touches.length === 2 && !zoomLocked) {
-    e.preventDefault();
-    sz = { d0: dist(e.touches[0], e.touches[1]), z0: scrollZoom };
-  } else sz = null;
-}, { passive: false });
-scrollView.addEventListener('touchmove', (e) => {
-  if (!sz || e.touches.length !== 2) return;
-  if (e.cancelable) e.preventDefault();
-  const [a, b] = e.touches, c = mid(a, b), r = scrollView.getBoundingClientRect();
-  setScrollZoom(sz.z0 * dist(a, b) / sz.d0, c.x - r.left, c.y - r.top);
-}, { passive: false });
-scrollView.addEventListener('touchend', (e) => {
-  if (sz && e.touches.length < 2) { sz = null; lastGestureAt = performance.now(); refreshScroll(); }
-}, { passive: true });
-scrollView.addEventListener('wheel', (e) => {
-  if (!e.ctrlKey || zoomLocked) return;
-  e.preventDefault();
-  const r = scrollView.getBoundingClientRect();
-  setScrollZoom(scrollZoom * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
-  refreshScroll();
-}, { passive: false });
-
 async function updateStorageInfo() {
   try {
     const e = await navigator.storage.estimate();
@@ -1545,7 +1288,7 @@ $('reset-all').onclick = async () => {
   if (!confirm('履歴と保存したPDF、設定（見開き・綴じ方向・拡大ロック）をすべて消します。よろしいですか？')) return;
   try { await idb('meta', 'readwrite', (s) => s.clear()); await idb('blobs', 'readwrite', (s) => s.clear()); } catch (e) {}
   try { localStorage.removeItem(SETTINGS_KEY); localStorage.removeItem('reader-hint-v1'); } catch (e) {}
-  isSpread = false; isRtl = true; zoomLocked = false; scrollMode = false;
+  isSpread = false; isRtl = true; zoomLocked = false; isVertical = false;
   updateModeUI();
   await renderHistory();
   updateStorageInfo();
