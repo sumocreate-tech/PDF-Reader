@@ -142,6 +142,7 @@
   .hist-item:last-child { border-bottom: 0; }
   .hist-item:active { background: var(--panel2); }
   .hist-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .reset-row { padding: 0 16px 16px; display: grid; gap: 8px; }
   .hist-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
   input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 
@@ -317,6 +318,14 @@
     padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--on-accent); cursor: pointer;
     white-space: nowrap;
   }
+  /* 縦向き・狭い画面 */
+  body.portrait #spread-btn { display: none; }
+  @media (max-width: 640px) {
+    #top-bar { gap: 8px; }
+    .toggles { gap: 4px; }
+    .pill { padding: 8px 9px; font-size: 12px; }
+    #page-info { min-width: 64px; }
+  }
 </style>
 </head>
 <body>
@@ -359,6 +368,10 @@
           <li>履歴: 最近開いたPDFを5件まで端末内に保存し、前回のページから続きを開けます（150MBを超えるPDFは保存しません）。</li>
           <li>オフライン: 初回だけネットに繋いで開けば、以降は機内モードでも起動できます。ファイルはどこにも送信されません。</li>
         </ul>
+        <div class="reset-row">
+          <div class="hist-meta" id="storage-info"></div>
+          <button class="btn btn-secondary" id="reset-all" style="min-height:44px;font-size:14px;">保存データをリセット</button>
+        </div>
       </details>
     </div>
   </main>
@@ -547,6 +560,11 @@ const saved = loadSettings();
 let isSpread = !!saved.isSpread;
 let isRtl = saved.isRtl !== false; // 既定は右綴じ
 let zoomLocked = !!saved.zoomLocked; // 拡大ロック
+// 縦向き（スマホなど）では見開きにしない。横向きに回すと、設定どおり見開きに戻る
+const isLandscape = () => window.innerWidth > window.innerHeight;
+const spreadOn = () => isSpread && isLandscape();
+function updateOrientation() { document.body.classList.toggle('portrait', !isLandscape()); }
+updateOrientation();
 
 let pagesList = []; // { type:'image'|'pdf', file, name, dir, pageNum? }
 let currentIndex = 0;
@@ -818,7 +836,7 @@ async function sharpenCurrent() {
   if (Z.s < 1.2 || !pagesList.length) return;
   const token = renderToken;
   const item1 = pagesList[currentIndex];
-  const item2 = (isSpread && currentIndex + 1 < pagesList.length) ? pagesList[currentIndex + 1] : null;
+  const item2 = (spreadOn() && currentIndex + 1 < pagesList.length) ? pagesList[currentIndex + 1] : null;
   const boost = Math.min(Z.s, 4);
   const jobs = [[1, item1], [2, item2]].filter(([, it]) => it && it.type === 'pdf');
   await Promise.all(jobs.map(async ([n, it]) => {
@@ -837,9 +855,10 @@ let prefetchTimer;
 function schedulePrefetch(token) {
   clearTimeout(prefetchTimer);
   prefetchTimer = setTimeout(async () => {
-    const base = currentIndex + (isSpread ? 2 : 1);
-    const targets = isSpread ? [base, base + 1] : [base];
-    const half = isSpread && !!pagesList[base + 1];
+    const sp = spreadOn();
+    const base = currentIndex + (sp ? 2 : 1);
+    const targets = sp ? [base, base + 1] : [base];
+    const half = sp && !!pagesList[base + 1];
     for (const idx of targets) {
       const it = pagesList[idx];
       if (!it || it.type !== 'pdf') continue;
@@ -903,7 +922,7 @@ async function renderCurrentView() {
   resetZoom();
 
   const item1 = pagesList[currentIndex];
-  const item2 = (isSpread && currentIndex + 1 < pagesList.length) ? pagesList[currentIndex + 1] : null;
+  const item2 = (spreadOn() && currentIndex + 1 < pagesList.length) ? pagesList[currentIndex + 1] : null;
 
   // 先に表示情報を更新（体感を速く）
   $('file-title').textContent = item1.name;
@@ -940,11 +959,11 @@ async function renderCurrentView() {
  * 8. 操作（タップ・スワイプ・キー・スライダー・各ボタン）
  * ======================================================= */
 function goNext() {
-  const step = isSpread ? 2 : 1;
+  const step = spreadOn() ? 2 : 1;
   if (currentIndex + step < pagesList.length) { currentIndex += step; renderCurrentView(); }
 }
 function goPrev() {
-  const step = isSpread ? 2 : 1;
+  const step = spreadOn() ? 2 : 1;
   if (currentIndex - step >= 0) { currentIndex -= step; renderCurrentView(); }
   else if (currentIndex > 0) { currentIndex = 0; renderCurrentView(); }
 }
@@ -1062,6 +1081,7 @@ viewerScreen.addEventListener('wheel', (e) => {
 
 let resizeTimer;
 window.addEventListener('resize', () => {
+  updateOrientation();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (viewerScreen.classList.contains('active')) renderCurrentView();
@@ -1217,6 +1237,25 @@ $('history-clear').onclick = async () => {
   showToast('履歴を消しました', null, null, 1800);
 };
 
+
+async function updateStorageInfo() {
+  try {
+    const e = await navigator.storage.estimate();
+    $('storage-info').textContent = `この端末で使用中: 約${Math.round((e.usage || 0) / 1048576)}MB（履歴・キャッシュを含む）`;
+  } catch (err) {}
+}
+document.querySelector('details.help').addEventListener('toggle', updateStorageInfo);
+// 履歴（PDF本体を含む）と設定をすべて消して、初期状態に戻す
+$('reset-all').onclick = async () => {
+  if (!confirm('履歴と保存したPDF、設定（見開き・綴じ方向・拡大ロック）をすべて消します。よろしいですか？')) return;
+  try { await idb('meta', 'readwrite', (s) => s.clear()); await idb('blobs', 'readwrite', (s) => s.clear()); } catch (e) {}
+  try { localStorage.removeItem(SETTINGS_KEY); localStorage.removeItem('reader-hint-v1'); } catch (e) {}
+  isSpread = false; isRtl = true; zoomLocked = false;
+  updateModeUI();
+  await renderHistory();
+  updateStorageInfo();
+  showToast('リセットしました', null, null, 1800);
+};
 
 updateModeUI();
 renderHistory();
